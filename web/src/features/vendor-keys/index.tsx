@@ -16,13 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { RefreshCw } from 'lucide-react'
+import { Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 
+import { AddKeysDialog } from './components/add-keys-dialog'
+import { RemoveKeyDialog } from './components/remove-key-dialog'
 import { VendorKeysTable } from './components/vendor-keys-table'
 import { CHANNEL_STATUS } from './constants'
 import {
@@ -38,6 +40,8 @@ export function VendorKeys() {
   const invalidate = useInvalidateVendorKeys()
   const statusMutation = useSetVendorKeysStatus()
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [addOpen, setAddOpen] = useState(false)
+  const [removing, setRemoving] = useState<VendorKey | null>(null)
   const keys = keysQuery.data?.items ?? []
   const pendingIds = new Set(
     statusMutation.isPending ? (statusMutation.variables?.ids ?? []) : []
@@ -64,6 +68,10 @@ export function VendorKeys() {
           />
           {t('Refresh')}
         </Button>
+        <Button onClick={() => setAddOpen(true)}>
+          <Plus className='size-4' />
+          {t('Add Key')}
+        </Button>
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <VendorKeysTable
@@ -74,9 +82,21 @@ export function VendorKeys() {
           statusPendingIds={pendingIds}
           onToggleStatus={toggleStatus}
           onEdit={() => undefined}
-          onRemove={() => undefined}
+          onRemove={setRemoving}
         />
       </SectionPageLayout.Content>
+      <AddKeysDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onAdded={() => void invalidate()}
+      />
+      <RemoveKeyDialog
+        vendorKey={removing}
+        onOpenChange={(open) => {
+          if (!open) setRemoving(null)
+        }}
+        onRemoved={() => void invalidate()}
+      />
     </SectionPageLayout>
   )
 }
