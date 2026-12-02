@@ -325,7 +325,17 @@ type poolModelMapInput struct {
 	Region        *string `json:"region"`
 	UpstreamModel *string `json:"upstream_model"`
 	Enabled       *bool   `json:"enabled"`
+	// OutputBurndown weighs output tokens against quotas; default 1.
+	OutputBurndown *float64 `json:"output_burndown"`
 }
+
+// validOutputBurndown bounds output_burndown to (0, 100], which its
+// numeric(6,2) column holds.
+func validOutputBurndown(value float64) bool {
+	return value > 0 && value <= 100
+}
+
+var errInvalidOutputBurndown = errors.New("output_burndown must be greater than 0 and at most 100")
 
 func validPoolModelName(name string) bool {
 	return name != "" && len(name) <= 255 && !strings.Contains(name, ",")
@@ -355,11 +365,19 @@ func CreatePoolModelMap(c *gin.Context) {
 		return
 	}
 	entry := model.PoolModelMap{
-		Model:         strings.TrimSpace(*input.Model),
-		CloudType:     strings.TrimSpace(*input.CloudType),
-		Region:        model.PoolModelMapAnyRegion,
-		UpstreamModel: strings.TrimSpace(*input.UpstreamModel),
-		Enabled:       input.Enabled == nil || *input.Enabled,
+		Model:          strings.TrimSpace(*input.Model),
+		CloudType:      strings.TrimSpace(*input.CloudType),
+		Region:         model.PoolModelMapAnyRegion,
+		UpstreamModel:  strings.TrimSpace(*input.UpstreamModel),
+		Enabled:        input.Enabled == nil || *input.Enabled,
+		OutputBurndown: 1,
+	}
+	if input.OutputBurndown != nil {
+		if !validOutputBurndown(*input.OutputBurndown) {
+			common.ApiError(c, errInvalidOutputBurndown)
+			return
+		}
+		entry.OutputBurndown = *input.OutputBurndown
 	}
 	if input.Region != nil && strings.TrimSpace(*input.Region) != "" {
 		entry.Region = strings.TrimSpace(*input.Region)
@@ -397,7 +415,7 @@ func UpdatePoolModelMap(c *gin.Context) {
 	}
 	var input poolModelMapInput
 	if err := c.ShouldBindJSON(&input); err != nil || input.Model != nil || input.CloudType != nil || input.Region != nil {
-		common.ApiError(c, errors.New("only upstream_model and enabled can be changed; delete and recreate to change model, cloud_type or region"))
+		common.ApiError(c, errors.New("only upstream_model, enabled and output_burndown can be changed; delete and recreate to change model, cloud_type or region"))
 		return
 	}
 	updates := map[string]any{}
@@ -411,6 +429,13 @@ func UpdatePoolModelMap(c *gin.Context) {
 	}
 	if input.Enabled != nil {
 		updates["enabled"] = *input.Enabled
+	}
+	if input.OutputBurndown != nil {
+		if !validOutputBurndown(*input.OutputBurndown) {
+			common.ApiError(c, errInvalidOutputBurndown)
+			return
+		}
+		updates["output_burndown"] = *input.OutputBurndown
 	}
 	var entry model.PoolModelMap
 	if err := model.DB.First(&entry, "id = ?", id).Error; err != nil {

@@ -23,7 +23,7 @@ func TestBuildSupplierSummary(t *testing.T) {
 		{PoolStatus: "active", Status: common.ChannelStatusEnabled, TPMLimit: 400, RampPercent: 100, EffectiveTPM: 150, TPMUsedLastMinute: 75, CreatedAt: now - 2*86400},
 		{PoolStatus: "active", Status: common.ChannelStatusManuallyDisabled, TPMLimit: 400, EffectiveTPM: 400, CreatedAt: now - 2*86400},
 	}
-	summary := buildSupplierSummary(views, 800, now)
+	summary := buildSupplierSummary(views, nil, 800, now)
 	assert.Equal(t, map[string]int64{"pending": 0, "active": 6, "cooling": 0, "dead": 2, "removed": 1, "standby": 1}, summary.Keys)
 	assert.Equal(t, int64(1400), summary.CapacityTPMDeclared, "a disabled or standby key adds no capacity")
 	assert.Equal(t, int64(1), summary.KeysWithoutLimit, "only enabled active keys without tpm_limit count")
@@ -36,7 +36,7 @@ func TestBuildSupplierSummary(t *testing.T) {
 	assert.Equal(t, int64(500), (&views[0]).capacityTPMCurrent(), "no effective_tpm yet")
 	assert.Equal(t, supplierLast24h{Added: 3, Died: 2, AvgAliveSeconds: 300}, summary.Last24h)
 
-	empty := buildSupplierSummary(nil, 100, now)
+	empty := buildSupplierSummary(nil, nil, 100, now)
 	assert.Zero(t, empty.Utilization)
 	assert.Equal(t, int64(100), empty.GapTPM)
 	assert.True(t, empty.NeedMoreKeys)
