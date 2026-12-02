@@ -5,7 +5,7 @@
 -- 时机：New API 启动迁移完成（channels、suppliers、pool_model_map、quota_groups、quota_group_limits 已建）且 02、02b 之后
 --   （key_stats、group_stats 由 02、02b 建，跑得早了这两张表拿不到授权；之后建的表靠默认权限也会自动带上）。
 -- 来源：docs/vendor-pool-pg-contract.md 第 6 节原文。
---   12-02 晚用户定：网关账号给所有读写授权，不再按表按列收紧（契约「变更记录」第 10 条）。
+--   12-02 晚用户定：网关账号给所有读写授权，不再按表按列收紧（契约「变更记录」第 11 条）。
 --   之前是 channels、quota_groups 列级 SELECT，suppliers、pool_model_map、quota_group_limits 只读，key_stats、group_stats 不能 DELETE。
 -- 可重复执行：GRANT、ALTER DEFAULT PRIVILEGES 重复执行无副作用，策略先 DROP IF EXISTS 再建。
 -- 已经跑过旧版 03 的库：以 newapi_app 直接重跑本文件即可。旧的列级授权留着无害（表级授权已覆盖），不用 REVOKE；

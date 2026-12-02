@@ -32,12 +32,13 @@
 | # | 依据 | 改了什么 | 本文位置 |
 | --- | --- | --- | --- |
 | 9 | 配额组方案（飞书 FX8edrFHeocU0yx8BUxcfr5incd；Corewise 文档第 6 节修订），用户 12-02 定上线 | 新增配额组：同一云账号的多把 key 共享配额。新表 `quota_groups`、`quota_group_limits`（New API 启动迁移建），`group_stats`（部署跑 `sql/02b_group_stats.sql` 建，网关写）；`channels` 加 `quota_group_id`（0 = 不在组，存量全是 0，行为不变）、`pool_region`（上 key 时从明文取的区域，不是密钥）；`pool_model_map` 加 `output_burndown`（默认 1）。网关账号补授权；上 key 多一种拒绝原因 `quota_group_mismatch`；号商汇总按组去重；网关怎么消费见第 5 节末「网关侧建议（未实现）」 | 第 1、2、5、6、7 节 |
+| 10 | 用户 12-02 夜「还需要给网关服务授权可读账号指纹」 | `gateway_pool` 对 `quota_groups.account_fingerprint` 加列级 `SELECT`（网关用它识别同一云账号）。`name`、`account_label` 仍不给 | 第 1、5、6 节 |
 
 ## 变更记录（12-02 晚，放宽网关账号授权）
 
 | # | 依据 | 改了什么 | 本文位置 |
 | --- | --- | --- | --- |
-| 10 | 用户 12-02 晚定：网关账号给所有读写授权，不控得太严格 | `gateway_pool` 由「`channels`、`quota_groups` 列级只读，`suppliers`、`pool_model_map`、`quota_group_limits` 只读，`key_stats`、`group_stats` 读写不能 `DELETE`，其它表无权限」改为 `public` 下全部表 `SELECT, INSERT, UPDATE, DELETE`、全部序列 `USAGE, SELECT, UPDATE`，并设默认权限：`newapi_app` 以后建的表和序列自动带同样授权，加列加表不用再补授权。`channels` 的行级策略保留，由 `FOR SELECT` 改为 `FOR ALL`：读、改、删都只作用于非候补的供应商渠道，插入的行也必须满足。仍不给 `TRUNCATE`、`REFERENCES`、`TRIGGER`、schema 的 `CREATE`、`BYPASSRLS`；`sql/01` 不变。约定上网关读写哪些表不变（第 1 节）。已部署的库：以 `newapi_app` 重跑 `sql/03_gateway_grants.sql` 即可，旧的列级授权留着无害、不用 `REVOKE`；再跑 `sql/90_verify.sql` 核对。相对之前唯一变差的一点：`gateway_pool` 现在能读写 `users`、`tokens`、`options` 等含凭据的表，网关账号的密码泄露等于整库泄露 | 第 1、2、3、6 节；`sql/03`、`sql/90` |
+| 11 | 用户 12-02 晚定：网关账号给所有读写授权，不控得太严格 | `gateway_pool` 由「`channels`、`quota_groups` 列级只读，`suppliers`、`pool_model_map`、`quota_group_limits` 只读，`key_stats`、`group_stats` 读写不能 `DELETE`，其它表无权限」改为 `public` 下全部表 `SELECT, INSERT, UPDATE, DELETE`、全部序列 `USAGE, SELECT, UPDATE`，并设默认权限：`newapi_app` 以后建的表和序列自动带同样授权，加列加表不用再补授权。`channels` 的行级策略保留，由 `FOR SELECT` 改为 `FOR ALL`：读、改、删都只作用于非候补的供应商渠道，插入的行也必须满足。仍不给 `TRUNCATE`、`REFERENCES`、`TRIGGER`、schema 的 `CREATE`、`BYPASSRLS`；`sql/01` 不变。约定上网关读写哪些表不变（第 1 节）。已部署的库：以 `newapi_app` 重跑 `sql/03_gateway_grants.sql` 即可，旧的列级授权留着无害、不用 `REVOKE`；再跑 `sql/90_verify.sql` 核对。相对之前唯一变差的一点：`gateway_pool` 现在能读写 `users`、`tokens`、`options` 等含凭据的表，网关账号的密码泄露等于整库泄露 | 第 1、2、3、6 节；`sql/03`、`sql/90` |
 
 **已部署库的迁移**（New API 新版本启动时自动做的，加上部署时要手工跑的）：
 
@@ -48,7 +49,7 @@
 | `key_stats` 四列 | 部署，以 `newapi_app` 跑 `deploy/vendor-iso/sql/02_key_stats.sql` | `CREATE TABLE IF NOT EXISTS` 之后接 `ALTER TABLE key_stats ADD COLUMN IF NOT EXISTS ...`。New API 读 `key_stats` 前看这两列在不在，不在就当 0，所以先发 New API、后跑 02 也不会报错 | 是 |
 | `channels.quota_group_id`、`pool_region`，`pool_model_map.output_burndown`，`quota_groups`、`quota_group_limits`（12-02） | New API 启动迁移（AutoMigrate） | 加列带默认值（`0`、`''`、`1`），不回填；建两张表 | 是 |
 | `group_stats`（12-02） | 部署，以 `newapi_app` 跑 `sql/02b_group_stats.sql`，在 03 之前 | `CREATE TABLE IF NOT EXISTS`。New API 读之前看表在不在，不在时组的 `stats` 为空数组 | 是 |
-| 网关账号 | 部署 | 已经建过 `gateway_ro` 的库：用高权限账号 `ALTER ROLE gateway_ro RENAME TO gateway_pool;`（授权跟着角色走；PG 14 起默认的 SCRAM 密码改名后仍有效，MD5 密码会被清空、要重设），或者新建 `gateway_pool` 再对 `gateway_ro` 执行第 6 节 GRANT 的反向 REVOKE。然后以 `newapi_app` 重跑 `sql/03_gateway_grants.sql`（12-02 晚起是全表读写加默认权限，以后加列加表不用再补授权；变更记录第 10 条） | 03 可重复执行，跑过旧版 03 的库直接重跑 |
+| 网关账号 | 部署 | 已经建过 `gateway_ro` 的库：用高权限账号 `ALTER ROLE gateway_ro RENAME TO gateway_pool;`（授权跟着角色走；PG 14 起默认的 SCRAM 密码改名后仍有效，MD5 密码会被清空、要重设），或者新建 `gateway_pool` 再对 `gateway_ro` 执行第 6 节 GRANT 的反向 REVOKE。然后以 `newapi_app` 重跑 `sql/03_gateway_grants.sql`（12-02 晚起是全表读写加默认权限，以后加列加表不用再补授权；变更记录第 11 条） | 03 可重复执行，跑过旧版 03 的库直接重跑 |
 
 ## 1. 表的归属
 
@@ -90,7 +91,7 @@ New API 读 `key_stats` 前先判断表是否存在；表不存在或某把 key 
 | `quota_group_id` | bigint | 12-02。所属配额组 `quota_groups.id`；`0` = 不在组（存量全是 0），按单把 key 限流，行为不变。New API 保证：只会是同一家供应商的组，且云类型、AWS 调用方式、区域与组相符（第 7 节）。可变（号商改组、移出组）；下线的 key 保留原值 |
 | `pool_region` | varchar(64) | 12-02。key 的区域，New API 上 key 时写：AWS 取明文末段，GCP 取 `settings.vertex_region`，Azure、Anthropic 为 `''`。12-02 之前上的 key 为 `''`（不回填）。不是密钥；AWS 网关仍以明文末段为准 |
 
-网关不需要 `base_url`、`setting`（代理）、`header_override`、`param_override`、`model_mapping` 等列；供应商渠道这些列本来也恒为空（New API 每次写入都清空）。`key_fingerprint`、`pool_standby` 网关也不需要：行级策略已按 `pool_standby` 过滤。12-02 晚起网关账号对 `channels` 是表级授权，这些列读得到，在查询里引用也不会报错（变更记录第 10 条）；上表之外的列不属于本契约，New API 可能改，网关不要依赖。
+网关不需要 `base_url`、`setting`（代理）、`header_override`、`param_override`、`model_mapping` 等列；供应商渠道这些列本来也恒为空（New API 每次写入都清空）。`key_fingerprint`、`pool_standby` 网关也不需要：行级策略已按 `pool_standby` 过滤。12-02 晚起网关账号对 `channels` 是表级授权，这些列读得到，在查询里引用也不会报错（变更记录第 11 条）；上表之外的列不属于本契约，New API 可能改，网关不要依赖。
 
 **明文格式**（New API 上 key 时逐把校验，不合格的拒绝，见第 7 节）
 
@@ -370,7 +371,7 @@ CREATE TABLE quota_groups (
     cloud_type          VARCHAR(16)   NOT NULL,                -- aws / azure / gcp / anthropic
     region              VARCHAR(64)   NOT NULL DEFAULT '*',    -- '*' = 不限区域；否则组内 key 都是这个区域
     aws_api_type        VARCHAR(16)   NOT NULL DEFAULT '',     -- aws 组：invoke_model / mantle（恒有值）；其它云 ''
-    account_fingerprint VARCHAR(64)   NOT NULL DEFAULT '',     -- 预留（账号标识的 HMAC），本期不写；网关不用
+    account_fingerprint VARCHAR(64)   NOT NULL DEFAULT '',     -- 账号标识的 HMAC（New API 本期不写，空串 = 未知）；网关用它识别同账号
     account_label       VARCHAR(128)  NOT NULL DEFAULT '',     -- 号商填的显示名（网关不用）
     declared_tpm        BIGINT        NOT NULL DEFAULT 0,      -- 每个模型的默认每分钟 token 上限；0 = 没声明
     declared_tpm_start  BIGINT        NOT NULL DEFAULT 0,      -- 起步额度；0 = 没声明
@@ -573,5 +574,5 @@ CREATE POLICY gateway_supplier_rows ON channels FOR ALL TO gateway_pool USING (s
 - `router/vendor_pool_dedupe_test.go`：第 4.1 节的规则在 SQLite 和 PG 16 上都通过；`TestVendorKeyConcurrentUploads` 在 PG 上让两家各 4 个请求同时上同一把，5 轮都只有一行持有。
 - `router/vendor_pool_align_test.go`（12-01 夜，对齐网关）：改凭证被拒（号商和管理员；`key`、`type`、`aws_key_type`、`vertex_key_type`、`azure_resource`），改名称、备注、标签、额度、`aws_api_type` 照常；`removed` 命名；`effective_tpm`、`rpm_used_last_minute` 与 `capacity_tpm_current` 新算法；旧版 `key_stats`（没有新列）照常列出；`pool_model_map` 的 `region` 默认 `*`、三列唯一、号商校验跨区域；旧库升级（`rpm_limit`、`tpm_start` 改名，`region` 补列、旧唯一索引替换）重复启动幂等。PG 上 `TestGatewayPoolGrants` 从本文读出第 6 节的 GRANT 块原样执行，以 `gateway_pool` 身份：用第 3 节推荐的全量读读到持有行、读不到候补和平台渠道，读得到 `declared_rpm`、`declared_tpm_start`，读不到 `base_url`、`key_fingerprint`、`pool_standby`（在 `WHERE` 里引用也被拒），第 5 节三条写入语句原文（参数代入）执行后累计列按增量相加、此刻的值被覆盖，`DELETE key_stats` 被拒（列级与 `DELETE` 两项 12-02 晚起改了，见本节末条）。
 - `deploy/vendor-iso/sql/01`–`03`、`90`、`91`、`92` 在 PG 16 一次性容器上从空库跑通（见该目录文件头与 PR 描述）。
-- 12-02 配额组：`router/quota_group_test.go` 在 SQLite 和 PG 16 上都通过（号商只见本家组；关联校验云类型、`aws_api_type`、区域、别家 key、已下线 key 全拒且不部分写入；删非空组被拒；上 key `quota_group_mismatch`；`PUT` 改组与移出；`output_burndown` 校验；`group_stats` 不存在时组列表照常）。PG 上 `TestGatewayPoolQuotaGroupGrants` 以 `gateway_pool` 身份：读得到 `channels.quota_group_id`、`pool_region` 和 `quota_groups` 的 11 列、`quota_group_limits`，读不到 `name`、`account_label`、`account_fingerprint`（`WHERE` 里引用也被拒），能写 `group_stats`、不能 `DELETE`（12-02 晚起改了，见本节末条）。`TestGatewayGrantsSQLMatchesContract` 保证 `sql/03`、`sql/02b` 与本文第 6、5.1 节逐条一致。`TestSupplierPoolUpgradeMigration` 从 main@0e3745625 的结构（无配额组）升级并重复启动，幂等。`sql/02`、`02b`、`03` 在 PG 16 上重复执行两遍无报错，`90` 的配额组各项一致。
-- 12-02 晚放宽网关账号授权（变更记录第 10 条）：`go test ./router/ -run 'Vendor|Pool|Quota|Gateway'` 在 SQLite 和 PG 16 一次性容器上都通过。PG 上以 `gateway_pool` 身份：`TestGatewayPoolGrants` 读得到 `channels` 的 `base_url`、`key_fingerprint`、`pool_standby`（`WHERE` 里写 `pool_standby` 也照常，结果仍只有持有行），读得到 `users`；`DELETE key_stats` 成功；能 `UPDATE`、`DELETE` 可见的供应商渠道，对平台渠道和候补渠道 `UPDATE`、`DELETE` 影响 0 行，`INSERT` 平台渠道或候补渠道、把可见行改成平台渠道都被行级策略拒绝（这几条写在事务里，跑完回滚）；owner 之后新建的表（带 `BIGSERIAL`）不补授权就能增删改查；`TRUNCATE`、在 `public` 下 `CREATE TABLE` 仍被拒。`TestGatewayPoolQuotaGroupGrants` 读得到 `quota_groups` 全列，能改 `quota_groups`、删 `quota_group_limits`、`DELETE group_stats`。`TestGatewayRoleSeesNoStandbyKey` 读得到 `channels` 全列、仍看不到候补和平台渠道。负向对照：从第 6 节代码块和 `sql/03` 去掉 `GRANT ... ON ALL TABLES` 后上面三个测试变红，装回后恢复。旧库升级：同一容器建库 `newapi`（owner `newapi_app`）、New API 启动迁移后按 01、02、02b、旧版 03（ee8b35699）执行，新版 90 报 4 项不一致（缺表授权、缺序列授权、默认权限未设、策略仍是 `SELECT`）；再跑新版 03，新版 90 的 16 行全部一致，重跑 03 后仍一致；91、92 以 `gateway_pool` 跑通；按 RUNBOOK 的回滚语句收紧并重跑旧版 03，旧版 90 的 26 行全部一致。
+- 12-02 配额组：`router/quota_group_test.go` 在 SQLite 和 PG 16 上都通过（号商只见本家组；关联校验云类型、`aws_api_type`、区域、别家 key、已下线 key 全拒且不部分写入；删非空组被拒；上 key `quota_group_mismatch`；`PUT` 改组与移出；`output_burndown` 校验；`group_stats` 不存在时组列表照常）。PG 上 `TestGatewayPoolQuotaGroupGrants` 以 `gateway_pool` 身份：读得到 `channels.quota_group_id`、`pool_region` 和 `quota_groups` 的 12 列（含 `account_fingerprint`）、`quota_group_limits`，读得到 `account_fingerprint`，读不到 `name`、`account_label`（`WHERE` 里引用也被拒），能写 `group_stats`、不能 `DELETE`（12-02 晚起改了，见本节末条）。`TestGatewayGrantsSQLMatchesContract` 保证 `sql/03`、`sql/02b` 与本文第 6、5.1 节逐条一致。`TestSupplierPoolUpgradeMigration` 从 main@0e3745625 的结构（无配额组）升级并重复启动，幂等。`sql/02`、`02b`、`03` 在 PG 16 上重复执行两遍无报错，`90` 的配额组各项一致。
+- 12-02 晚放宽网关账号授权（变更记录第 11 条）：`go test ./router/ -run 'Vendor|Pool|Quota|Gateway'` 在 SQLite 和 PG 16 一次性容器上都通过。PG 上以 `gateway_pool` 身份：`TestGatewayPoolGrants` 读得到 `channels` 的 `base_url`、`key_fingerprint`、`pool_standby`（`WHERE` 里写 `pool_standby` 也照常，结果仍只有持有行），读得到 `users`；`DELETE key_stats` 成功；能 `UPDATE`、`DELETE` 可见的供应商渠道，对平台渠道和候补渠道 `UPDATE`、`DELETE` 影响 0 行，`INSERT` 平台渠道或候补渠道、把可见行改成平台渠道都被行级策略拒绝（这几条写在事务里，跑完回滚）；owner 之后新建的表（带 `BIGSERIAL`）不补授权就能增删改查；`TRUNCATE`、在 `public` 下 `CREATE TABLE` 仍被拒。`TestGatewayPoolQuotaGroupGrants` 读得到 `quota_groups` 全列，能改 `quota_groups`、删 `quota_group_limits`、`DELETE group_stats`。`TestGatewayRoleSeesNoStandbyKey` 读得到 `channels` 全列、仍看不到候补和平台渠道。负向对照：从第 6 节代码块和 `sql/03` 去掉 `GRANT ... ON ALL TABLES` 后上面三个测试变红，装回后恢复。旧库升级：同一容器建库 `newapi`（owner `newapi_app`）、New API 启动迁移后按 01、02、02b、旧版 03（ee8b35699）执行，新版 90 报 4 项不一致（缺表授权、缺序列授权、默认权限未设、策略仍是 `SELECT`）；再跑新版 03，新版 90 的 16 行全部一致，重跑 03 后仍一致；91、92 以 `gateway_pool` 跑通；按 RUNBOOK 的回滚语句收紧并重跑旧版 03，旧版 90 的 26 行全部一致。

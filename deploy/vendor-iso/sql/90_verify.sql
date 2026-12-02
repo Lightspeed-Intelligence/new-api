@@ -1,7 +1,7 @@
 -- 90：只读核对授权。01–03 跑完后执行，每一行 expected 应等于 actual。
 -- 在哪跑：隔离区 PolarDB PG 16，库 newapi；以 newapi_app 登录（只读）。
 -- 期望值来自 docs/vendor-pool-pg-contract.md 第 1、5、6 节（12-01 晚对齐网关版；12-02 加配额组；
---   12-02 晚放宽网关账号授权：全部表读写 + 默认权限，见契约「变更记录」第 10 条）。
+--   12-02 晚放宽网关账号授权：全部表读写 + 默认权限，见契约「变更记录」第 11 条）。
 
 SELECT 'db owner' AS item, 'newapi_app' AS expected, pg_get_userbyid(datdba)::text AS actual
   FROM pg_database WHERE datname = 'newapi'
