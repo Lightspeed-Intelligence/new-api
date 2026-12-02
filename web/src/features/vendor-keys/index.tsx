@@ -24,6 +24,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 
 import { AddKeysDialog } from './components/add-keys-dialog'
+import { EditKeyDialog } from './components/edit-key-dialog'
 import { RemoveKeyDialog } from './components/remove-key-dialog'
 import { VendorKeysTable } from './components/vendor-keys-table'
 import { CHANNEL_STATUS } from './constants'
@@ -42,6 +43,7 @@ export function VendorKeys() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [addOpen, setAddOpen] = useState(false)
   const [removing, setRemoving] = useState<VendorKey | null>(null)
+  const [editing, setEditing] = useState<VendorKey | null>(null)
   const keys = keysQuery.data?.items ?? []
   const pendingIds = new Set(
     statusMutation.isPending ? (statusMutation.variables?.ids ?? []) : []
@@ -81,7 +83,7 @@ export function VendorKeys() {
           onSelectedIdsChange={setSelectedIds}
           statusPendingIds={pendingIds}
           onToggleStatus={toggleStatus}
-          onEdit={() => undefined}
+          onEdit={setEditing}
           onRemove={setRemoving}
         />
       </SectionPageLayout.Content>
@@ -89,6 +91,13 @@ export function VendorKeys() {
         open={addOpen}
         onOpenChange={setAddOpen}
         onAdded={() => void invalidate()}
+      />
+      <EditKeyDialog
+        vendorKey={editing}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null)
+        }}
+        onSaved={() => void invalidate()}
       />
       <RemoveKeyDialog
         vendorKey={removing}
