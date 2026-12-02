@@ -16,7 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -37,10 +42,14 @@ import {
   VENDOR_SUMMARY_QUERY_KEY,
 } from '../constants'
 
-export function useVendorKeysQuery() {
+/** The backend caps page_size at 100. */
+export const VENDOR_KEYS_PAGE_SIZE = 100
+
+export function useVendorKeysQuery(page: number) {
   return useQuery({
-    queryKey: VENDOR_KEYS_QUERY_KEY,
-    queryFn: () => listVendorKeys(1, 100),
+    queryKey: [...VENDOR_KEYS_QUERY_KEY, page],
+    queryFn: () => listVendorKeys(page, VENDOR_KEYS_PAGE_SIZE),
+    placeholderData: keepPreviousData,
   })
 }
 

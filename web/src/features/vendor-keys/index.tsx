@@ -24,20 +24,26 @@ import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 
 import { AddKeysDialog } from './components/add-keys-dialog'
+import { BulkStatusBar } from './components/bulk-status-bar'
 import { EditKeyDialog } from './components/edit-key-dialog'
 import { RemoveKeyDialog } from './components/remove-key-dialog'
 import { VendorKeysTable } from './components/vendor-keys-table'
+import { VendorSummaryCards } from './components/vendor-summary-cards'
 import { CHANNEL_STATUS } from './constants'
 import {
   useInvalidateVendorKeys,
   useSetVendorKeysStatus,
   useVendorKeysQuery,
+  useVendorSummaryQuery,
+  VENDOR_KEYS_PAGE_SIZE,
 } from './hooks/use-vendor-keys'
 import type { VendorKey } from './types'
 
 export function VendorKeys() {
   const { t } = useTranslation()
-  const keysQuery = useVendorKeysQuery()
+  const [page, setPage] = useState(1)
+  const keysQuery = useVendorKeysQuery(page)
+  const summaryQuery = useVendorSummaryQuery()
   const invalidate = useInvalidateVendorKeys()
   const statusMutation = useSetVendorKeysStatus()
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
@@ -45,9 +51,18 @@ export function VendorKeys() {
   const [removing, setRemoving] = useState<VendorKey | null>(null)
   const [editing, setEditing] = useState<VendorKey | null>(null)
   const keys = keysQuery.data?.items ?? []
+  const total = keysQuery.data?.total ?? 0
+  const pageCount = Math.max(1, Math.ceil(total / VENDOR_KEYS_PAGE_SIZE))
   const pendingIds = new Set(
     statusMutation.isPending ? (statusMutation.variables?.ids ?? []) : []
   )
+
+  const setSelectedStatus = (status: number) => {
+    statusMutation.mutate(
+      { ids: [...selectedIds], status },
+      { onSuccess: () => setSelectedIds(new Set()) }
+    )
+  }
 
   const toggleStatus = (key: VendorKey, enabled: boolean) => {
     statusMutation.mutate({
@@ -76,16 +91,56 @@ export function VendorKeys() {
         </Button>
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        <VendorKeysTable
-          keys={keys}
-          isLoading={keysQuery.isLoading}
-          selectedIds={selectedIds}
-          onSelectedIdsChange={setSelectedIds}
-          statusPendingIds={pendingIds}
-          onToggleStatus={toggleStatus}
-          onEdit={setEditing}
-          onRemove={setRemoving}
-        />
+        <div className='flex flex-col gap-4'>
+          <VendorSummaryCards
+            summary={summaryQuery.data}
+            isLoading={summaryQuery.isLoading}
+          />
+          <BulkStatusBar
+            count={selectedIds.size}
+            pending={statusMutation.isPending}
+            onEnable={() => setSelectedStatus(CHANNEL_STATUS.ENABLED)}
+            onDisable={() => setSelectedStatus(CHANNEL_STATUS.DISABLED)}
+            onClear={() => setSelectedIds(new Set())}
+          />
+          <VendorKeysTable
+            keys={keys}
+            isLoading={keysQuery.isLoading}
+            selectedIds={selectedIds}
+            onSelectedIdsChange={setSelectedIds}
+            statusPendingIds={pendingIds}
+            onToggleStatus={toggleStatus}
+            onEdit={setEditing}
+            onRemove={setRemoving}
+          />
+          {pageCount > 1 && (
+            <div className='flex items-center justify-end gap-2 text-sm'>
+              <span className='text-muted-foreground'>
+                {t('Page {{page}} of {{count}} · {{total}} keys', {
+                  page,
+                  count: pageCount,
+                  total,
+                })}
+              </span>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={page <= 1}
+                onClick={() => setPage(page - 1)}
+              >
+                {t('Previous')}
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={page >= pageCount}
+                onClick={() => setPage(page + 1)}
+              >
+                {t('Next')}
+              </Button>
+            </div>
+          )}
+        </div>
       </SectionPageLayout.Content>
       <AddKeysDialog
         open={addOpen}
