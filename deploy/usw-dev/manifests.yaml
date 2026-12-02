@@ -3,7 +3,10 @@
 # 配置全部来自 Secret new-api-vendor-env（envFrom），键：SQL_DSN、SESSION_SECRET、CRYPTO_SECRET、
 # POOL_KEY_ENCRYPTION_KEY、POOL_KEY_FINGERPRINT_KEY。Secret 由人在集群里建，本文件和流水线都不读它。
 # 只建集群内 Service，不建 Ingress / 域名（美西 dev 只做功能测试，用 kubectl port-forward 访问）。
-# 单副本 + Recreate：New API 的 master 节点跑迁移和定时任务，同时只能有一个。
+# 单副本 + 滚动发布（12-03 用户定：dev 都是单实例，发版不能断）：先起新 Pod、就绪后再停旧 Pod。
+# 新旧两个 master 会并存十几秒。可以这么做的依据：迁移只在启动时跑一次且只加表加列；系统定时任务靠库表 system_task_locks 互斥；
+# 订阅重置、过期会话清理是幂等的批量更新和删除；登录会话在库里，两个 Pod 共用同一个 Secret。
+# 约束：数据库迁移必须向后兼容（不删列、不改名），因为旧 Pod 在新 Pod 迁移完之后还会接几秒请求。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,13 +15,17 @@ metadata:
   labels: {app: new-api-vendor}
 spec:
   replicas: 1
-  strategy: {type: Recreate}
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   selector:
     matchLabels: {app: new-api-vendor}
   template:
     metadata:
       labels: {app: new-api-vendor, env: test}
     spec:
+      terminationGracePeriodSeconds: 60
       containers:
       - name: new-api
         image: ${image}
@@ -44,6 +51,10 @@ spec:
           initialDelaySeconds: 30
           periodSeconds: 20
           failureThreshold: 6
+        # 被摘出 Service 后再等 10 秒才退出，让入口把在途请求转完（和美东清单一致）
+        lifecycle:
+          preStop:
+            exec: {command: ["/bin/sh", "-c", "sleep 10"]}
 ---
 apiVersion: v1
 kind: Service
