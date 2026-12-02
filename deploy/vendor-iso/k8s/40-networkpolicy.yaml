@@ -41,6 +41,12 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+        # 托管 CoreDNS 的一个后端落在 1b（10.88.2.0/24）。同一目标网段被两条规则选中时，Poseidon 实测只按这一条的端口放行，
+        # 下面那条 10.88.0.0/16:53 对 1b 不生效（12-02 美东：10.88.2.139 上的 DNS 一半请求超时）。所以这里也放 53。
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
     - to:
         - namespaceSelector:
             matchLabels:
@@ -48,6 +54,17 @@ spec:
           podSelector:
             matchLabels:
               k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 托管 CoreDNS（ACK Serverless 的 managed-coredns）的后端是 VPC 里的 IP，不是集群内带 k8s-app=kube-dns 标签的 Pod，
+    # 上面那条按 Pod 选择器的规则匹配不到，Pod 解析不了 PG 域名（2026-12-02 美东实测：lookup ... on 192.168.0.10:53 超时）。
+    # 只放 53 端口到隔离区 VPC 网段。
+    - to:
+        - ipBlock:
+            cidr: 10.88.0.0/16
       ports:
         - protocol: UDP
           port: 53
@@ -73,6 +90,15 @@ spec:
             cidr: 10.88.0.0/16
         - ipBlock:
             cidr: 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 3000
+    # 1b 交换机网段单独再写一条（2026-12-02 美东实测）：只靠上面的 10.88.0.0/16，ECI 的网络策略实现（Poseidon）
+    # 放不进 1b 区（10.88.2.0/24）来的连接，1b 的 ALB 节点回源超时，Cloudflare 部分机房稳定 504；加上这条后两区都通。
+    # 和出方向 DNS 那处同一类问题（PR #6、#7）。1a 是 Pod 所在网段，实测不需要单独写；以后 Pod 落到 1b 时再验 1a。
+    - from:
+        - ipBlock:
+            cidr: 10.88.2.0/24
       ports:
         - protocol: TCP
           port: 3000

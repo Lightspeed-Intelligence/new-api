@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -167,10 +168,16 @@ func (f *vendorFixture) addVendorChannels(t *testing.T, token, mode, key, tag st
 	return data.IDs
 }
 
+// regionFields matches the region fields of a body (pool_region of a key,
+// region of a quota group): a region is not a secret, so it is left out of
+// the key fragment check below.
+var regionFields = regexp.MustCompile(`"(pool_)?region":"[^"]*"`)
+
 // assertNoVendorKey checks a vendor-visible body for any key, key fragment or
 // encrypted key.
 func assertNoVendorKey(t *testing.T, body string) {
 	t.Helper()
+	body = regionFields.ReplaceAllString(body, "")
 	assert.NotContains(t, body, `"key"`)
 	for _, fragment := range []string{"test-key", "test-platform-key", "us-east-1", "us-west-2", common.PoolKeyPrefix} {
 		assert.NotContains(t, body, fragment)
@@ -297,6 +304,18 @@ const legacyKeyStatsDDL = `CREATE TABLE key_stats (
 func createKeyStatsTable(t *testing.T) {
 	t.Helper()
 	createKeyStatsTableFrom(t, contractSQLBlock(t, "CREATE TABLE IF NOT EXISTS key_stats"))
+}
+
+// createGroupStatsTable creates group_stats with the DDL of contract
+// section 5.1 (deploy SQL 02b).
+func createGroupStatsTable(t *testing.T) {
+	t.Helper()
+	ddl := contractSQLBlock(t, "CREATE TABLE IF NOT EXISTS group_stats")
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		ddl = strings.NewReplacer("TIMESTAMPTZ", "TIMESTAMP", "now()", "CURRENT_TIMESTAMP").Replace(ddl)
+	}
+	require.NoError(t, model.DB.Exec(ddl).Error)
+	t.Cleanup(func() { require.NoError(t, model.DB.Exec("DROP TABLE IF EXISTS group_stats").Error) })
 }
 
 func createKeyStatsTableFrom(t *testing.T, ddl string) {
@@ -637,7 +656,7 @@ func TestVendorChannelIsolation(t *testing.T) {
 			{http.MethodGet, "/api/channel/test/" + id}, {http.MethodGet, "/api/channel/test"},
 			{http.MethodGet, "/api/channel/fetch_models/" + id}, {http.MethodPost, "/api/channel/fetch_models"},
 			{http.MethodGet, "/api/channel/update_balance/" + id}, {http.MethodGet, "/api/channel/update_balance"},
-			{http.MethodPost, "/api/channel/" + id + "/key"}, {http.MethodPost, "/api/channel/" + id + "/status"},
+			{http.MethodPost, "/api/channel/" + id + "/key"},
 			{http.MethodDelete, "/api/channel/disabled"}, {http.MethodPost, "/api/channel/copy/" + id},
 			{http.MethodPost, "/api/channel/multi_key/manage"}, {http.MethodGet, "/api/channel/ops"},
 			{http.MethodGet, "/api/channel/models"}, {http.MethodPost, "/api/channel/batch/tag"},
@@ -915,6 +934,135 @@ func TestVendorChannelIsolation(t *testing.T) {
 // resetVendorTestDatabase empties the PostgreSQL test database of
 // TEST_CHANNEL_SQL_DSN so every test starts from a fresh migration, as the
 // SQLite runs do with a new file. It only ever touches that test database.
+// TestVendorSingleChannelStatus covers POST /api/channel/:id/status for a
+// vendor: the single-channel form of the batch status route, answered in the
+// admin route's shape (data says whether the status changed).
+func TestVendorSingleChannelStatus(t *testing.T) {
+	f := setupVendorChannelTest(t)
+	aIDs := f.addVendorChannels(t, f.vendorAToken, "batch", "test-key-a1|us-east-1\n\ntest-key-a2|us-east-1", "shared")
+	require.Len(t, aIDs, 2)
+	bIDs := f.addVendorChannels(t, f.vendorBToken, "single", "test-key-b1|us-east-1", "shared")
+	require.Len(t, bIDs, 1)
+	a1, a2, b1 := aIDs[0], aIDs[1], bIDs[0]
+	statusPath := func(id int) string { return "/api/channel/" + strconv.Itoa(id) + "/status" }
+
+	t.Run("a vendor disables and enables its own key and bumps pool_rev", func(t *testing.T) {
+		before := poolRevOf(t, a1)
+		recorder, response := f.call(t, http.MethodPost, statusPath(a1), f.vendorAToken, `{"status":2}`)
+		require.True(t, response.Success, recorder.Body.String())
+		assert.Equal(t, "true", string(response.Data))
+		assertNoVendorKey(t, recorder.Body.String())
+		assert.Equal(t, common.ChannelStatusManuallyDisabled, loadChannel(t, a1).Status)
+		disabledRev := poolRevOf(t, a1)
+		assert.Greater(t, disabledRev, before)
+
+		_, response = f.call(t, http.MethodPost, statusPath(a1), f.vendorAToken, `{"status":2}`)
+		require.True(t, response.Success)
+		assert.Equal(t, "false", string(response.Data), "an unchanged status reports no change")
+		assert.Equal(t, disabledRev, poolRevOf(t, a1))
+
+		_, response = f.call(t, http.MethodPost, statusPath(a1), f.vendorAToken, `{"status":1}`)
+		require.True(t, response.Success)
+		assert.Equal(t, "true", string(response.Data))
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, a1).Status)
+		assert.Greater(t, poolRevOf(t, a1), disabledRev)
+	})
+
+	t.Run("another supplier's, a platform and a missing channel all read as missing", func(t *testing.T) {
+		for _, id := range []int{b1, f.platformID, 999999} {
+			var before *model.Channel
+			if id != 999999 {
+				before = loadChannel(t, id)
+			}
+			recorder, response := f.call(t, http.MethodPost, statusPath(id), f.vendorAToken, `{"status":2}`)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.False(t, response.Success, "id %d", id)
+			assert.Equal(t, "record not found", response.Message, "id %d", id)
+			assertNoVendorKey(t, recorder.Body.String())
+			if before != nil {
+				after := loadChannel(t, id)
+				assert.Equal(t, before.Status, after.Status, "id %d", id)
+				assert.Equal(t, before.PoolRev, after.PoolRev, "id %d", id)
+			}
+		}
+		_, response := f.call(t, http.MethodPost, statusPath(a1), f.vendorBToken, `{"status":2}`)
+		assert.False(t, response.Success)
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, a1).Status)
+	})
+
+	t.Run("only status 1 or 2 and a numeric positive id are accepted", func(t *testing.T) {
+		for _, body := range []string{`{"status":0}`, `{"status":3}`, `{}`, `not json`} {
+			_, response := f.call(t, http.MethodPost, statusPath(a1), f.vendorAToken, body)
+			assert.False(t, response.Success, body)
+			assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, a1).Status, body)
+		}
+		for _, id := range []string{"abc", "0", "-1"} {
+			_, response := f.call(t, http.MethodPost, "/api/channel/"+id+"/status", f.vendorAToken, `{"status":2}`)
+			assert.False(t, response.Success, id)
+		}
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, a1).Status)
+	})
+
+	t.Run("a removed key is not re-enabled", func(t *testing.T) {
+		_, response := f.call(t, http.MethodDelete, "/api/channel/"+strconv.Itoa(a2), f.vendorAToken, "")
+		require.True(t, response.Success, response.Message)
+		stored := loadChannel(t, a2)
+		require.Positive(t, stored.PoolRemovedAt)
+		require.Equal(t, common.ChannelStatusManuallyDisabled, stored.Status)
+
+		_, response = f.call(t, http.MethodPost, statusPath(a2), f.vendorAToken, `{"status":1}`)
+		require.True(t, response.Success)
+		assert.Equal(t, "false", string(response.Data))
+		after := loadChannel(t, a2)
+		assert.Equal(t, common.ChannelStatusManuallyDisabled, after.Status)
+		assert.Equal(t, stored.PoolRev, after.PoolRev)
+	})
+
+	t.Run("an access token with only the vendor scope may call it", func(t *testing.T) {
+		newPAT := func(scope string) string {
+			suffix, err := common.GenerateRandomCharsKey(43)
+			require.NoError(t, err)
+			raw := model.AccessTokenPrefix + suffix
+			token := model.UserAccessToken{Name: scope, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+			require.NoError(t, token.SetScopes([]string{scope}))
+			require.NoError(t, model.CreateUserAccessToken(f.vendorA.Id, &token, service.AccessTokenMaxPerUser))
+			return raw
+		}
+		vendorPAT := newPAT(service.AccessTokenScopeOf(authz.VendorChannelManage))
+		recorder, response := f.call(t, http.MethodPost, statusPath(a1), vendorPAT, `{"status":2}`)
+		require.True(t, response.Success, recorder.Body.String())
+		assert.Equal(t, common.ChannelStatusManuallyDisabled, loadChannel(t, a1).Status)
+		_, response = f.call(t, http.MethodPost, statusPath(a1), vendorPAT, `{"status":1}`)
+		require.True(t, response.Success)
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, a1).Status)
+
+		recorder, _ = f.call(t, http.MethodPost, statusPath(a1), newPAT("profile:read"), `{"status":2}`)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Contains(t, recorder.Body.String(), "ACCESS_TOKEN_SCOPE_DENIED")
+		recorder, _ = f.call(t, http.MethodPost, statusPath(a1), f.plainToken, `{"status":2}`)
+		assert.Equal(t, http.StatusForbidden, recorder.Code, "a common user without the grant")
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, a1).Status)
+	})
+
+	t.Run("admins keep the original handler", func(t *testing.T) {
+		_, response := f.call(t, http.MethodPost, statusPath(f.platformID), f.adminToken, `{"status":2}`)
+		require.True(t, response.Success, response.Message)
+		assert.Equal(t, "true", string(response.Data))
+		assert.Equal(t, common.ChannelStatusManuallyDisabled, loadChannel(t, f.platformID).Status)
+		_, response = f.call(t, http.MethodPost, statusPath(f.platformID), f.adminToken, `{"status":1}`)
+		require.True(t, response.Success)
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, f.platformID).Status)
+
+		// Not confined to one supplier: an admin reaches any supplier's key.
+		_, response = f.call(t, http.MethodPost, statusPath(b1), f.adminToken, `{"status":2}`)
+		require.True(t, response.Success, response.Message)
+		assert.Equal(t, common.ChannelStatusManuallyDisabled, loadChannel(t, b1).Status)
+		_, response = f.call(t, http.MethodPost, statusPath(b1), f.adminToken, `{"status":1}`)
+		require.True(t, response.Success)
+		assert.Equal(t, common.ChannelStatusEnabled, loadChannel(t, b1).Status)
+	})
+}
+
 func resetVendorTestDatabase(t *testing.T) {
 	t.Helper()
 	dsn := os.Getenv("TEST_CHANNEL_SQL_DSN")
