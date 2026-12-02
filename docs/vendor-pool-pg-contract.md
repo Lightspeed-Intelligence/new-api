@@ -370,7 +370,7 @@ CREATE TABLE quota_groups (
     declared_rpm        BIGINT        NOT NULL DEFAULT 0,      -- 每个模型的默认每分钟请求数上限；0 = 没声明
     declared_tpd        BIGINT        NOT NULL DEFAULT 0,      -- 每日 token（跨模型，输出按 output_burndown 加权）；0 = 没声明
     daily_usd_limit     NUMERIC(18,6) NOT NULL DEFAULT 0,      -- 每日美元上限；0 = 没声明
-    status              INTEGER       NOT NULL DEFAULT 1,      -- 1 启用，2 停用（组内 key 全停）
+    status              BIGINT        NOT NULL DEFAULT 1,      -- 1 启用，2 停用（组内 key 全停）
     created_at          BIGINT,                                -- unix 秒
     updated_at          BIGINT                                 -- unix 秒
 );
@@ -573,3 +573,4 @@ New API 以后加列（GORM AutoMigrate）不会自动授权给 `gateway_pool`�
 - `router/vendor_pool_dedupe_test.go`：第 4.1 节的规则在 SQLite 和 PG 16 上都通过；`TestVendorKeyConcurrentUploads` 在 PG 上让两家各 4 个请求同时上同一把，5 轮都只有一行持有。
 - `router/vendor_pool_align_test.go`（12-01 夜，对齐网关）：改凭证被拒（号商和管理员；`key`、`type`、`aws_key_type`、`vertex_key_type`、`azure_resource`），改名称、备注、标签、额度、`aws_api_type` 照常；`removed` 命名；`effective_tpm`、`rpm_used_last_minute` 与 `capacity_tpm_current` 新算法；旧版 `key_stats`（没有新列）照常列出；`pool_model_map` 的 `region` 默认 `*`、三列唯一、号商校验跨区域；旧库升级（`rpm_limit`、`tpm_start` 改名，`region` 补列、旧唯一索引替换）重复启动幂等。PG 上 `TestGatewayPoolGrants` 从本文读出第 6 节的 GRANT 块原样执行，以 `gateway_pool` 身份：用第 3 节推荐的全量读读到持有行、读不到候补和平台渠道，读得到 `declared_rpm`、`declared_tpm_start`，读不到 `base_url`、`key_fingerprint`、`pool_standby`（在 `WHERE` 里引用也被拒），第 5 节三条写入语句原文（参数代入）执行后累计列按增量相加、此刻的值被覆盖，`DELETE key_stats` 被拒。
 - `deploy/vendor-iso/sql/01`–`03`、`90`、`91`、`92` 在 PG 16 一次性容器上从空库跑通（见该目录文件头与 PR 描述）。
+- 12-02 配额组：`router/quota_group_test.go` 在 SQLite 和 PG 16 上都通过（号商只见本家组；关联校验云类型、`aws_api_type`、区域、别家 key、已下线 key 全拒且不部分写入；删非空组被拒；上 key `quota_group_mismatch`；`PUT` 改组与移出；`output_burndown` 校验；`group_stats` 不存在时组列表照常）。PG 上 `TestGatewayPoolQuotaGroupGrants` 以 `gateway_pool` 身份：读得到 `channels.quota_group_id`、`pool_region` 和 `quota_groups` 的 11 列、`quota_group_limits`，读不到 `name`、`account_label`、`account_fingerprint`（`WHERE` 里引用也被拒），能写 `group_stats`、不能 `DELETE`。`TestGatewayGrantsSQLMatchesContract` 保证 `sql/03`、`sql/02b` 与本文第 6、5.1 节逐条一致。`TestSupplierPoolUpgradeMigration` 从 main@0e3745625 的结构（无配额组）升级并重复启动，幂等。`sql/02`、`02b`、`03` 在 PG 16 上重复执行两遍无报错，`90` 的配额组各项一致。
