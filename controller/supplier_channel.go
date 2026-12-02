@@ -65,8 +65,15 @@ type supplierChannelInput struct {
 	QuotaGroupId *int `json:"quota_group_id"`
 }
 
-// maxDailyUSDLimit bounds daily_usd_limit to what its numeric(18,6) column holds.
+// maxDailyUSDLimit bounds daily_usd_limit to what its numeric(18,6) column
+// holds: twelve integer digits, so strictly below 1e12.
 const maxDailyUSDLimit = 1e12
+
+func validDailyUSDLimit(value float64) bool {
+	return value >= 0 && value < maxDailyUSDLimit
+}
+
+var errInvalidDailyUSDLimit = errors.New("daily_usd_limit must be at least 0 and below 1e12")
 
 // limitUpdates returns the declared limits the input sends, by column, all
 // checked not negative; tpm_limit wins over declared_tpm. The JSON names are
@@ -88,8 +95,8 @@ func (input *supplierChannelInput) limitUpdates() (map[string]any, error) {
 		updates[column] = *value
 	}
 	if input.DailyUSDLimit != nil {
-		if *input.DailyUSDLimit < 0 || *input.DailyUSDLimit > maxDailyUSDLimit {
-			return nil, errors.New("daily_usd_limit must be between 0 and 1e12")
+		if !validDailyUSDLimit(*input.DailyUSDLimit) {
+			return nil, errInvalidDailyUSDLimit
 		}
 		updates["daily_usd_limit"] = *input.DailyUSDLimit
 	}

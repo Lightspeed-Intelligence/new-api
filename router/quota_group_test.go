@@ -387,7 +387,12 @@ func TestPoolModelMapOutputBurndown(t *testing.T) {
 	response, entry = create(`{"model":"m2","cloud_type":"aws","upstream_model":"u2","output_burndown":5}`)
 	require.True(t, response.Success, response.Message)
 	assert.InDelta(t, 5.0, entry.OutputBurndown, 1e-9)
-	for _, value := range []string{"0", "-1", "100.5"} {
+	response, entry = create(`{"model":"m4","cloud_type":"aws","upstream_model":"u4","output_burndown":0.01}`)
+	require.True(t, response.Success, response.Message)
+	assert.InDelta(t, 0.01, entry.OutputBurndown, 1e-9, "the smallest value numeric(6,2) holds")
+	response, entry = create(`{"model":"m5","cloud_type":"aws","upstream_model":"u5","output_burndown":100}`)
+	require.True(t, response.Success, response.Message)
+	for _, value := range []string{"0", "-1", "100.5", "0.001", "0.015", "1.234"} {
 		response, _ = create(`{"model":"m3","cloud_type":"aws","upstream_model":"u3","output_burndown":` + value + `}`)
 		assert.False(t, response.Success, value)
 	}
@@ -489,4 +494,66 @@ func TestGatewayGrantsSQLMatchesContract(t *testing.T) {
 	}
 	assert.Equal(t, contractGatewayGrants(t), sqlStatements(read("03_gateway_grants.sql")))
 	assert.Equal(t, sqlStatements(contractSQLBlock(t, "CREATE TABLE IF NOT EXISTS group_stats")), sqlStatements(read("02b_group_stats.sql")))
+}
+
+// TestQuotaGroupReviewFixes covers the 12-02 review: moving a key between
+// quota groups through the admin channel PUT needs the channel sensitive
+// write permission, daily_usd_limit stays below 1e12, and a platform
+// channel is never in a quota group.
+func TestQuotaGroupReviewFixes(t *testing.T) {
+	f := setupVendorChannelTest(t)
+	group := f.createGroup(t, "/api/supplier/quota_groups", f.vendorAToken, `{"name":"acct","cloud_type":"aws"}`)
+	key := f.uploadOne(t, f.vendorAToken, awsKey("test-key-rv1|us-east-1"))
+
+	t.Run("an admin without sensitive write cannot change a key's quota group", func(t *testing.T) {
+		in := `"quota_group_id":` + strconv.Itoa(group.ID)
+		response := f.put(t, f.adminToken, key, in)
+		assert.False(t, response.Success)
+		assert.Contains(t, response.Message, "quota_group_id requires the channel sensitive write permission")
+		assert.Zero(t, storedGroupID(t, key))
+		response = f.put(t, f.rootToken, key, in)
+		require.True(t, response.Success, response.Message)
+		assert.Equal(t, group.ID, storedGroupID(t, key))
+		response = f.put(t, f.adminToken, key, in+`,"name":"same-group"`)
+		require.True(t, response.Success, "sending the group the key is already in changes nothing: %s", response.Message)
+		for _, other := range []string{`"quota_group_id":0`, `"quota_group_id":null`} {
+			response = f.put(t, f.adminToken, key, other)
+			assert.False(t, response.Success, other)
+			assert.Equal(t, group.ID, storedGroupID(t, key), other)
+		}
+		response = f.put(t, f.rootToken, key, `"quota_group_id":0`)
+		require.True(t, response.Success, response.Message)
+		assert.Zero(t, storedGroupID(t, key))
+	})
+
+	t.Run("daily_usd_limit is below 1e12 for groups and keys", func(t *testing.T) {
+		path := groupPath("/api/supplier", group.ID)
+		assert.False(t, f.groupCall(t, http.MethodPut, path, f.vendorAToken, `{"daily_usd_limit":1e12}`).Success)
+		assert.False(t, f.groupCall(t, http.MethodPost, "/api/supplier/quota_groups", f.vendorAToken,
+			`{"name":"big","cloud_type":"aws","daily_usd_limit":1000000000000}`).Success)
+		response := f.groupCall(t, http.MethodPut, path, f.vendorAToken, `{"daily_usd_limit":999999999999.5}`)
+		require.True(t, response.Success, response.Message)
+		assert.InDelta(t, 999999999999.5, f.getGroup(t, path, f.vendorAToken).DailyUSDLimit, 1e-3)
+		assert.False(t, f.put(t, f.vendorAToken, key, `"daily_usd_limit":1e12`).Success)
+	})
+
+	t.Run("a platform channel is never in a quota group", func(t *testing.T) {
+		recorder, response := f.call(t, http.MethodPost, "/api/channel/", f.rootToken,
+			`{"mode":"single","channel":{"supplier_id":0,"type":1,"key":"test-platform-key-rv","base_url":"https://platform.example",`+
+				`"models":"gpt-x","group":"default","name":"platform-rv","quota_group_id":`+strconv.Itoa(group.ID)+`,"pool_region":"us-east-1"}}`)
+		require.True(t, response.Success, recorder.Body.String())
+		var created model.Channel
+		require.NoError(t, model.DB.Where("name = ?", "platform-rv").First(&created).Error)
+		assert.Zero(t, created.SupplierId)
+		assert.Zero(t, created.QuotaGroupId)
+		assert.Empty(t, created.PoolRegion)
+
+		recorder, response = f.call(t, http.MethodPut, "/api/channel/", f.rootToken,
+			`{"id":`+strconv.Itoa(f.platformID)+`,"name":"platform-renamed","quota_group_id":`+strconv.Itoa(group.ID)+`,"pool_region":"us-east-1"}`)
+		require.True(t, response.Success, recorder.Body.String())
+		platform := loadChannel(t, f.platformID)
+		assert.Equal(t, "platform-renamed", platform.Name)
+		assert.Zero(t, platform.QuotaGroupId)
+		assert.Empty(t, platform.PoolRegion)
+	})
 }

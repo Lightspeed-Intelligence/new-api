@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -109,7 +110,7 @@ func AdminUpdateChannel(c *gin.Context) {
 }
 
 // supplierSensitiveChange reports the first sensitive field the edit would
-// change: other settings. A new key or another type is refused for every
+// change: other settings, or another quota group. A new key or another type is refused for every
 // caller (errSupplierCredentialImmutable), and the other sensitive channel
 // fields are never stored on a supplier channel.
 func supplierSensitiveChange(id int, rawBody []byte) (string, bool) {
@@ -125,6 +126,17 @@ func supplierSensitiveChange(id int, rawBody []byte) (string, bool) {
 	if _, ok := requestData["settings"]; ok {
 		if settings, err := sanitizeSupplierSettings(origin.Type, input.Settings); err != nil || settings != origin.OtherSettings {
 			return "settings", true
+		}
+	}
+	// Moving a key into, between or out of quota groups needs what
+	// /api/pool/quota_groups/:id/keys needs.
+	if _, ok := requestData["quota_group_id"]; ok {
+		groupID := 0
+		if input.QuotaGroupId != nil {
+			groupID = *input.QuotaGroupId
+		}
+		if groupID != origin.QuotaGroupId {
+			return "quota_group_id", true
 		}
 	}
 	return "", false
@@ -329,13 +341,14 @@ type poolModelMapInput struct {
 	OutputBurndown *float64 `json:"output_burndown"`
 }
 
-// validOutputBurndown bounds output_burndown to (0, 100], which its
-// numeric(6,2) column holds.
+// validOutputBurndown bounds output_burndown to what its numeric(6,2)
+// column holds exactly: 0.01 to 100, at most two decimals (never rounded).
 func validOutputBurndown(value float64) bool {
-	return value > 0 && value <= 100
+	cents := value * 100
+	return value >= 0.01 && value <= 100 && math.Abs(cents-math.Round(cents)) < 1e-6
 }
 
-var errInvalidOutputBurndown = errors.New("output_burndown must be greater than 0 and at most 100")
+var errInvalidOutputBurndown = errors.New("output_burndown must be between 0.01 and 100, with at most two decimals")
 
 func validPoolModelName(name string) bool {
 	return name != "" && len(name) <= 255 && !strings.Contains(name, ",")

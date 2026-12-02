@@ -128,8 +128,8 @@ func (input *quotaGroupInput) fieldUpdates() (map[string]any, error) {
 		updates[column] = *value
 	}
 	if input.DailyUSDLimit != nil {
-		if *input.DailyUSDLimit < 0 || *input.DailyUSDLimit > maxDailyUSDLimit {
-			return nil, errors.New("daily_usd_limit must be between 0 and 1e12")
+		if !validDailyUSDLimit(*input.DailyUSDLimit) {
+			return nil, errInvalidDailyUSDLimit
 		}
 		updates["daily_usd_limit"] = *input.DailyUSDLimit
 	}

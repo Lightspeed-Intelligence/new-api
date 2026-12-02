@@ -248,7 +248,7 @@ CREATE TABLE pool_model_map (
     region         VARCHAR(64)  NOT NULL DEFAULT '*', -- 区域或区域组（us-east-1、europe-west4、eastus、eu…）；'*' = 兜底
     upstream_model VARCHAR(255) NOT NULL,             -- 该云、该区域上的模型或部署名
     enabled        BOOLEAN      NOT NULL DEFAULT true,
-    output_burndown NUMERIC(6,2) NOT NULL DEFAULT 1   -- 12-02：1 个输出 token 折几个配额 token（管理员录入，(0, 100]）
+    output_burndown NUMERIC(6,2) NOT NULL DEFAULT 1   -- 12-02：1 个输出 token 折几个配额 token（管理员录入，0.01–100，最多两位小数）
 );
 CREATE UNIQUE INDEX idx_pool_model_map_model_cloud_region ON pool_model_map (model, cloud_type, region);
 ```
@@ -489,10 +489,10 @@ New API 以后加列（GORM AutoMigrate）不会自动授权给 `gateway_pool`�
 | `POST /api/channel/:id/status`（`{"status":1\|2}`） | 号商 | 单个 key 启停，与 `POST /api/channel/status/batch` 同语义：只认本家 key（别家、平台渠道、不存在的都回 `record not found`），已下线的 key 不会被重新启用；响应同原版管理员接口，`data` 为状态是否有变化（`true`/`false`） |
 | `GET /api/supplier/summary` | 号商 | 本家汇总（需求 3.3） |
 | `POST /api/channel/`（管理员） | 管理员 | `channel.supplier_id` 不填 = `internal`；填供应商 id = 该家；显式 `0` = 原版平台渠道（New API 自己转发） |
-| `PUT /api/channel/`（管理员，供应商渠道） | 管理员 | 与号商同样的规则，同样不能改凭证；改 `settings` 还要渠道敏感写权限 |
+| `PUT /api/channel/`（管理员，供应商渠道） | 管理员 | 与号商同样的规则，同样不能改凭证；改 `settings`、实际改变 `quota_group_id`（进组、换组、移出）还要渠道敏感写权限 |
 | `GET/POST /api/pool/suppliers`、`PUT /api/pool/suppliers/:id` | 管理员 | 供应商列表、新建、改 name/target_tpm/status |
 | `POST /api/pool/supplier_users` | root | `{"user_id","supplier_id"}` 绑定号商账号（`0` 解绑；不能绑 `internal`） |
-| `GET/POST /api/pool/model_map`、`PUT/DELETE /api/pool/model_map/:id` | 管理员 | 模型映射 CRUD。新建 `{"model","cloud_type","region","upstream_model","enabled","output_burndown"}`，`region` 不填或空 = `*`；`output_burndown` 不填 = 1，须在 (0, 100]；(`model`, `cloud_type`, `region`) 重复时拒绝。改只允许 `upstream_model`、`enabled`、`output_burndown`；要改 `model`、`cloud_type`、`region` 就删了重建 |
+| `GET/POST /api/pool/model_map`、`PUT/DELETE /api/pool/model_map/:id` | 管理员 | 模型映射 CRUD。新建 `{"model","cloud_type","region","upstream_model","enabled","output_burndown"}`，`region` 不填或空 = `*`；`output_burndown` 不填 = 1，须在 0.01–100 之间且最多两位小数（numeric(6,2)，不四舍五入，不符就拒绝）；(`model`, `cloud_type`, `region`) 重复时拒绝。改只允许 `upstream_model`、`enabled`、`output_burndown`；要改 `model`、`cloud_type`、`region` 就删了重建 |
 | `GET /api/supplier/quota_groups`、`GET /api/supplier/quota_groups/:id` | 号商 | 12-02。列本家的配额组（见下面「配额组」）。别家的组一律回 `quota_group_not_found` |
 | `POST /api/supplier/quota_groups`、`PUT/DELETE /api/supplier/quota_groups/:id` | 号商 | 建组（`supplier_id` 取登录身份，请求体里的不读）、改组、删组 |
 | `POST /api/supplier/quota_groups/:id/keys` | 号商 | `{"add":[key id…],"remove":[key id…]}` 关联 / 解除，全部通过才写 |
@@ -505,7 +505,7 @@ New API 以后加列（GORM AutoMigrate）不会自动授权给 `gateway_pool`�
 - 整个请求拒绝的情况：类型不在 `VENDOR_ALLOWED_CHANNEL_TYPES`（默认 `33,3,41,14`；报错里列出允许的类型）、settings 不合格（例如 `aws_api_type` 不是 `invoke_model` / `mantle`，报错以 `invalid_format:` 开头）、模型不在映射表、额度为负、GCP 批量不是 JSON 数组、加密或指纹密钥没配置、超过上限。
 - 其余逐把处理：合格的建成，不合格的进 `rejected`。`reason` 只有四种：`invalid_format`（格式不对）、`unsupported_type`（凭证合法但不是我们收的种类：GCP 的 `type` 不是 `service_account`、Anthropic 管理 key）、`credential_unavailable`（第 4.1 节的重复）、`quota_group_mismatch`（12-02：这把 key 与请求指定的配额组不符，见下）。任何报错和原因里都不出现凭证的片段。
 - 12-02：`channel.quota_group_id` 可选，`> 0` 时把建成的 key 放进这个组。组不是这家的（或不存在）时整个请求拒绝，`message` 以 `quota_group_not_found` 开头。每把 key 要与组相符，否则进 `rejected`（`quota_group_mismatch`）：云类型相同；AWS 的 `aws_api_type` 相同；组 `region = '*'`，或等于 key 的区域（AWS 明文末段、GCP `vertex_region`；Azure、Anthropic 没有区域，只能进 `*` 组）。建成的 key 同时写 `pool_region`。
-- 额度字段 `tpm_limit`（或 `declared_tpm`）、`tpm_start`、`rpm_limit`、`daily_usd_limit` 可选，非负；`daily_usd_limit` 不超过 `1e12`。分别存进 `declared_tpm`、`declared_tpm_start`、`declared_rpm`、`daily_usd_limit` 列。
+- 额度字段 `tpm_limit`（或 `declared_tpm`）、`tpm_start`、`rpm_limit`、`daily_usd_limit` 可选，非负；`daily_usd_limit` 小于 `1e12`（numeric(18,6) 能存的范围；配额组同此规则）。分别存进 `declared_tpm`、`declared_tpm_start`、`declared_rpm`、`daily_usd_limit` 列。
 
 ```json
 {"success": true, "message": "", "data": {
