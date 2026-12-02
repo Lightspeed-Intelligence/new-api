@@ -1,0 +1,139 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import type { StatusVariant } from '@/components/status-badge'
+
+import type { PoolStatus } from './types'
+
+export const VENDOR_KEYS_QUERY_KEY = ['vendor-keys'] as const
+export const VENDOR_SUMMARY_QUERY_KEY = ['vendor-summary'] as const
+export const VENDOR_QUOTA_GROUPS_QUERY_KEY = ['vendor-quota-groups'] as const
+
+/** Keys the backend accepts in one upload (VENDOR_MAX_KEYS_PER_REQUEST default). */
+export const MAX_KEYS_PER_UPLOAD = 500
+
+export const DEFAULT_VENDOR_MODELS = 'claude-opus-5,claude-opus-5-5'
+
+export const CHANNEL_STATUS = { ENABLED: 1, DISABLED: 2 } as const
+
+export const VENDOR_CHANNEL_TYPE = {
+  AZURE: 3,
+  ANTHROPIC: 14,
+  AWS: 33,
+  VERTEX: 41,
+} as const
+
+/** The backend default allow list (defaultVendorChannelTypes). */
+export const VENDOR_CHANNEL_TYPES: {
+  value: number
+  labelKey: string
+  keyHintKey: string
+}[] = [
+  {
+    value: VENDOR_CHANNEL_TYPE.AWS,
+    labelKey: 'AWS Bedrock',
+    keyHintKey: 'AK|SK|Region, or Bedrock API key|Region',
+  },
+  {
+    value: VENDOR_CHANNEL_TYPE.ANTHROPIC,
+    labelKey: 'Anthropic',
+    keyHintKey: 'Starts with sk-ant-',
+  },
+  {
+    value: VENDOR_CHANNEL_TYPE.AZURE,
+    labelKey: 'Azure',
+    keyHintKey: 'Azure API key',
+  },
+  {
+    value: VENDOR_CHANNEL_TYPE.VERTEX,
+    labelKey: 'Google Vertex AI',
+    keyHintKey:
+      'Service account JSON (batch: a JSON array), or a Vertex API key',
+  },
+]
+
+export function channelTypeLabelKey(type: number): string {
+  return (
+    VENDOR_CHANNEL_TYPES.find((item) => item.value === type)?.labelKey ??
+    `Type ${type}`
+  )
+}
+
+export const POOL_STATUS_CONFIG: Record<
+  PoolStatus,
+  { labelKey: string; variant: StatusVariant }
+> = {
+  pending: { labelKey: 'Pending', variant: 'neutral' },
+  active: { labelKey: 'Active', variant: 'success' },
+  cooling: { labelKey: 'Cooling', variant: 'warning' },
+  dead: { labelKey: 'Dead', variant: 'danger' },
+  removed: { labelKey: 'Removed', variant: 'grey' },
+  standby: { labelKey: 'Standby', variant: 'info' },
+}
+
+/** An empty pool_status means no stats yet, shown as pending. */
+export function poolStatusOf(value: string): PoolStatus {
+  return value in POOL_STATUS_CONFIG ? (value as PoolStatus) : 'pending'
+}
+
+/** Rejection reasons of one key in an upload, as i18n keys. */
+export const KEY_REJECTION_LABEL_KEYS: Record<string, string> = {
+  invalid_format: 'Invalid key format for this type',
+  unsupported_type: 'Unsupported key type (for example an admin key)',
+  credential_unavailable: 'This key is already uploaded or not available',
+  quota_group_mismatch: 'Key does not match the quota group (cloud or region)',
+}
+
+export const ERROR_MESSAGES = {
+  LOAD_KEYS: 'Failed to load keys',
+  ADD_KEYS: 'Failed to add keys',
+  UPDATE_KEY: 'Failed to update key',
+  UPDATE_STATUS: 'Failed to update status',
+  REMOVE_KEY: 'Failed to remove key',
+  SAVE_QUOTA_GROUP: 'Failed to save quota group',
+  DELETE_QUOTA_GROUP: 'Failed to delete quota group',
+  ASSIGN_QUOTA_GROUP_KEYS: 'Failed to update the keys of the quota group',
+} as const
+
+export const SUCCESS_MESSAGES = {
+  KEY_UPDATED: 'Key updated',
+  STATUS_UPDATED: 'Status updated',
+  KEY_REMOVED: 'Key removed',
+  QUOTA_GROUP_CREATED: 'Quota group created',
+  QUOTA_GROUP_UPDATED: 'Quota group updated',
+  QUOTA_GROUP_DELETED: 'Quota group deleted',
+  QUOTA_GROUP_KEYS_UPDATED: 'Keys of the quota group updated',
+} as const
+
+/** group_stats states (active / cooling / disabled); others show as is. */
+export const GROUP_STATE_CONFIG: Record<
+  string,
+  { labelKey: string; variant: StatusVariant }
+> = {
+  active: { labelKey: 'Active', variant: 'success' },
+  cooling: { labelKey: 'Cooling', variant: 'warning' },
+  disabled: { labelKey: 'Disabled', variant: 'danger' },
+}
+
+/** The cloud types of a quota group, with the label of their channel type. */
+export const QUOTA_GROUP_CLOUD_LABEL_KEYS: Record<string, string> = {
+  aws: 'AWS Bedrock',
+  azure: 'Azure',
+  gcp: 'Google Vertex AI',
+  anthropic: 'Anthropic',
+}
