@@ -63,8 +63,8 @@ export type UsageGroupTotal = UsageNumbers & { channel_id: number }
 export type UsageTotals = UsageNumbers & { success_rate?: number }
 
 export type UsageHealth = {
-  /** Seconds since the hourly job last finished. */
-  lag_seconds: number
+  /** Seconds since the hourly job last finished; null before its first run. */
+  lag_seconds: number | null
   /** (hour, key) pairs in range with tokens but a zero amount. */
   zero_cost_hours: number
 }

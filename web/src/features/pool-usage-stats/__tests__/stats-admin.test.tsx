@@ -98,6 +98,17 @@ describe('admin usage stats', () => {
     }
   )
 
+  it('an answer before the first summing run (lag null) shows no lag warning', async () => {
+    const page = setupUsagePage('admin')
+    page.server.updatedAt = null
+    page.server.health = { lag_seconds: null, zero_cost_hours: 0 }
+    await waitForTable()
+    expect(screen.queryByTestId('usage-health-warning')).toBeNull()
+    expect(
+      within(screen.getByTestId('usage-stats-badges')).getByText('-')
+    ).toBeInTheDocument()
+  })
+
   it('a healthy answer (lag at most 15 minutes, every hour priced) shows no warning', async () => {
     const page = setupUsagePage('admin')
     page.server.health = { lag_seconds: 900, zero_cost_hours: 0 }

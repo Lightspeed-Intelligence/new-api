@@ -43,10 +43,11 @@ function HealthWarning(props: { health: UsageHealth | undefined }) {
       })
     )
   }
-  if (health.lag_seconds > USAGE_LAG_WARNING_SECONDS) {
+  const lag = health.lag_seconds
+  if (lag != null && lag > USAGE_LAG_WARNING_SECONDS) {
     notes.push(
       t('The figures were last summed {{n}} minutes ago', {
-        n: Math.floor(health.lag_seconds / 60),
+        n: Math.floor(lag / 60),
       })
     )
   }
