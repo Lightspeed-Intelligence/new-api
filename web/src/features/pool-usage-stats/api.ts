@@ -26,13 +26,7 @@ import { api } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
 import { USAGE_TZ } from './lib/beijing-time'
-import type {
-  UsageKeyOption,
-  UsagePage,
-  UsageQuery,
-  UsageScope,
-  UsageSortDirection,
-} from './types'
+import type { UsageKeyOption, UsagePage, UsageQuery, UsageScope } from './types'
 
 /** GET /api/supplier/usage(/export) for vendors, /api/pool/usage for admins. */
 export const USAGE_API_PREFIX: Record<UsageScope, string> = {
@@ -96,14 +90,11 @@ const EMPTY_NUMBERS = {
 export async function getPoolUsage(
   scope: UsageScope,
   query: UsageQuery,
-  options: { page: number; sort: UsageSortDirection }
+  options: { page: number }
 ): Promise<UsagePage> {
   const params = usageSearchParams(scope, query)
   params.set('p', String(options.page))
   params.set('page_size', String(USAGE_PAGE_SIZE))
-  // Rows come sorted by key ID ascending; descending is asked for only when
-  // chosen (the table also orders each page itself, see usage-stats-table).
-  if (options.sort === 'desc') params.set('order', 'desc')
   const res = await api.get<ApiEnvelope<UsagePage>>(
     `${USAGE_API_PREFIX[scope]}?${params.toString()}`
   )

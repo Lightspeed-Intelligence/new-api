@@ -174,11 +174,8 @@ function listAnswer(
   scope: UsageScope,
   params: URLSearchParams
 ): UsagePage {
-  const direction = params.get('order') === 'desc' ? -1 : 1
   const rows = matching(server, scope, params).sort(
-    (a, b) =>
-      direction * (a.channel_id - b.channel_id) ||
-      a.period_start - b.period_start
+    (a, b) => a.channel_id - b.channel_id || a.period_start - b.period_start
   )
   const page = Number(params.get('p') ?? 1)
   const pageSize = Number(params.get('page_size') ?? 50)

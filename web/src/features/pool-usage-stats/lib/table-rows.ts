@@ -16,12 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type {
-  UsageNumbers,
-  UsagePage,
-  UsageRow,
-  UsageSortDirection,
-} from '../types'
+import type { UsageNumbers, UsagePage, UsageRow } from '../types'
 
 export type UsageTableItem =
   | { kind: 'data'; row: UsageRow }
@@ -54,10 +49,9 @@ function sameFigures(rows: UsageRow[], total: UsageNumbers): boolean {
 }
 
 /**
- * The rows of one page in key order (key ID by the chosen direction, then
- * time), each key's run of rows closed by its subtotal when the key ends on
- * this page and has more than one row. The page is ordered here as well, so
- * a backend that pages in ascending order still shows each page descending.
+ * The rows of one page as the API orders them (key ID ascending, then time,
+ * like the CSV), each key's run of rows closed by its subtotal when the key
+ * ends on this page and has more than one row.
  *
  * Whether a key ends on this page: a later key follows it on the page, or
  * this is the last page, or (last key of a page) its rows here already add
@@ -66,14 +60,9 @@ function sameFigures(rows: UsageRow[], total: UsageNumbers): boolean {
  */
 export function buildUsageTableRows(
   data: UsagePage,
-  options: { sort: UsageSortDirection; lastPage: boolean }
+  options: { lastPage: boolean }
 ): UsageTableItem[] {
-  const direction = options.sort === 'desc' ? -1 : 1
-  const rows = [...data.items].sort(
-    (a, b) =>
-      direction * (a.channel_id - b.channel_id) ||
-      a.period_start - b.period_start
-  )
+  const rows = data.items
   const totals = new Map(
     data.group_totals.map((group) => [group.channel_id, group])
   )

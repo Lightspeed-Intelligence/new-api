@@ -83,8 +83,6 @@ export type UsagePage = {
   health?: UsageHealth
 }
 
-export type UsageSortDirection = 'asc' | 'desc'
-
 /** The query the page sends (filters that are applied). */
 export type UsageQuery = {
   /** Unix seconds on the hour, [start, end). */

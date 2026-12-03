@@ -8037,8 +8037,6 @@
     "Backfilled_poolUsage": "Backfilled",
     "Partly backfilled": "Partly backfilled",
     "Click to see the requests of this row": "Click to see the requests of this row",
-    "{{column}}, ascending; click to sort descending": "{{column}}, ascending; click to sort descending",
-    "{{column}}, descending; click to sort ascending": "{{column}}, descending; click to sort ascending",
     "No usage for the selected time and filters": "No usage for the selected time and filters",
     "Key #{{id}} subtotal": "Key #{{id}} subtotal",
     "{{n}} rows": "{{n}} rows",

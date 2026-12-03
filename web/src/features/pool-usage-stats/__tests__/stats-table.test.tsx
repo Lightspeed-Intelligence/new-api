@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 // The stats table: rows grouped by key with the API's subtotals and total,
-// in-progress and backfill tags, Key ID sorting, paging, the badges, and the
+// in-progress and backfill tags, the fixed Key ID order, paging, the badges, and the
 // empty and failed states.
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -158,32 +158,21 @@ describe.each<UsageScope>(['vendor', 'admin'])(
       )
     })
 
-    it('the Key ID header switches between ascending and descending', async () => {
-      const user = userEvent.setup()
+    it('keeps rows by key ID ascending; the Key ID header cannot be clicked', async () => {
       const page = setupUsagePage(scope, { rows: hourlyRows() })
       await byHour()
       await waitFor(() => expect(dataRows()).toHaveLength(3))
       const header = screen.getByRole('columnheader', { name: /Key ID/ })
+
       expect(header).toHaveAttribute('aria-sort', 'ascending')
-
-      await user.click(within(header).getByRole('button'))
-
-      await waitFor(() => expect(page.lastUsage().get('order')).toBe('desc'))
-      expect(page.lastUsage().get('p')).toBe('1')
-      await waitFor(() =>
-        expect(cellOf(dataRows()[0], 'channel_id')).toHaveTextContent('#3')
-      )
-      expect(header).toHaveAttribute('aria-sort', 'descending')
-      // Within a key, time still runs forward.
-      const [, second, third] = dataRows()
-      expect(cellOf(second, 'period')).toHaveTextContent('01:00–02:00')
-      expect(cellOf(third, 'period')).toHaveTextContent('02:00–03:00')
-
-      await user.click(within(header).getByRole('button'))
-      await waitFor(() => expect(page.lastUsage().has('order')).toBe(false))
-      await waitFor(() =>
-        expect(cellOf(dataRows()[0], 'channel_id')).toHaveTextContent('#2')
-      )
+      expect(within(header).queryByRole('button')).toBeNull()
+      const sent = page.usageRequests().length
+      await userEvent.setup().click(header)
+      expect(page.usageRequests()).toHaveLength(sent)
+      expect(page.lastUsage().has('order')).toBe(false)
+      expect(
+        dataRows().map((row) => cellOf(row, 'channel_id').textContent)
+      ).toEqual(['#2', '#2', '#3'])
     })
 
     it('pages 50 rows at a time and keeps the total of every page', async () => {

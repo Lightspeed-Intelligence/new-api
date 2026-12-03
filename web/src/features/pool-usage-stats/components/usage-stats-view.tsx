@@ -35,7 +35,6 @@ import type {
   UsageQuery,
   UsageRow,
   UsageScope,
-  UsageSortDirection,
 } from '../types'
 import { UsageStatsFilters } from './usage-stats-filters'
 import { UsageStatsSummary } from './usage-stats-summary'
@@ -91,7 +90,6 @@ export function UsageStatsView(props: {
     )
   })
   const [page, setPage] = useState(1)
-  const [sort, setSort] = useState<UsageSortDirection>('asc')
   const [exporting, setExporting] = useState(false)
   const range = resolveUsageRange(draft.time, draft.granularity, now)
 
@@ -99,8 +97,8 @@ export function UsageStatsView(props: {
   const suppliers = useSupplierOptions(scope)
 
   const query = useQuery({
-    queryKey: [USAGE_STATS_QUERY_KEY, scope, applied, page, sort],
-    queryFn: () => getPoolUsage(scope, applied, { page, sort }),
+    queryKey: [USAGE_STATS_QUERY_KEY, scope, applied, page],
+    queryFn: () => getPoolUsage(scope, applied, { page }),
     placeholderData: (previous) => previous,
     // The error is shown in the table instead.
     meta: { errorToast: false },
@@ -158,10 +156,7 @@ export function UsageStatsView(props: {
         suppliers={suppliers}
         exporting={exporting}
         onChange={(patch) => update({ ...draft, ...patch })}
-        onReset={() => {
-          setSort('asc')
-          update(defaultUsageDraft())
-        }}
+        onReset={() => update(defaultUsageDraft())}
         onExport={() => void handleExport()}
       />
       <UsageStatsSummary
@@ -176,13 +171,8 @@ export function UsageStatsView(props: {
         loading={query.isFetching}
         error={query.isError ? query.error : null}
         page={page}
-        sort={sort}
         nowSeconds={now}
         onPageChange={setPage}
-        onToggleSort={() => {
-          setSort((current) => (current === 'asc' ? 'desc' : 'asc'))
-          setPage(1)
-        }}
         onOpenRow={openRow}
       />
     </div>

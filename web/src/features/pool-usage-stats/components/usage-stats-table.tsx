@@ -40,12 +40,7 @@ import { USAGE_PAGE_SIZE } from '../api'
 import { formatPeriod } from '../lib/beijing-time'
 import { formatUsageUSD } from '../lib/format'
 import { buildUsageTableRows } from '../lib/table-rows'
-import type {
-  UsageNumbers,
-  UsagePage,
-  UsageRow,
-  UsageSortDirection,
-} from '../types'
+import type { UsageNumbers, UsagePage, UsageRow } from '../types'
 import { UsagePager } from './usage-pager'
 
 type Column = {
@@ -232,38 +227,16 @@ function DataRow(props: {
   )
 }
 
-function SortHeader(props: {
-  label: string
-  sort: UsageSortDirection
-  onToggle: () => void
-}) {
-  const { t } = useTranslation()
-  const ascending = props.sort === 'asc'
+/** Rows are always by key ID ascending (as the API and the CSV order them). */
+function KeyIdHeader(props: { label: string }) {
   return (
-    <button
-      type='button'
-      className='hover:text-foreground inline-flex items-center gap-1'
-      aria-label={
-        ascending
-          ? t('{{column}}, ascending; click to sort descending', {
-              column: props.label,
-            })
-          : t('{{column}}, descending; click to sort ascending', {
-              column: props.label,
-            })
-      }
-      onClick={props.onToggle}
-    >
+    <span className='inline-flex items-center gap-1'>
       {props.label}
       <span className='text-primary' aria-hidden='true'>
-        {ascending ? '↑' : '↓'}
+        ↑
       </span>
-    </button>
+    </span>
   )
-}
-
-function ariaSort(sort: UsageSortDirection): 'ascending' | 'descending' {
-  return sort === 'asc' ? 'ascending' : 'descending'
 }
 
 function MessageRow(props: { children: ReactNode; tone?: 'error' }) {
@@ -287,10 +260,8 @@ type UsageStatsTableProps = {
   loading: boolean
   error: Error | null
   page: number
-  sort: UsageSortDirection
   nowSeconds: number
   onPageChange: (page: number) => void
-  onToggleSort: () => void
   onOpenRow: (row: UsageRow) => void
 }
 
@@ -309,10 +280,7 @@ export function UsageStatsTable(props: UsageStatsTableProps) {
     Math.ceil(total / (data?.page_size || USAGE_PAGE_SIZE))
   )
   const rows = data
-    ? buildUsageTableRows(data, {
-        sort: props.sort,
-        lastPage: props.page >= pageCount,
-      })
+    ? buildUsageTableRows(data, { lastPage: props.page >= pageCount })
     : []
   const tableWidth = columns.reduce((sum, column) => sum + column.width, 0)
 
@@ -404,17 +372,11 @@ export function UsageStatsTable(props: UsageStatsTableProps) {
               <TableHead
                 key={column.id}
                 data-column-id={column.id}
-                aria-sort={
-                  column.id === 'channel_id' ? ariaSort(props.sort) : undefined
-                }
+                aria-sort={column.id === 'channel_id' ? 'ascending' : undefined}
                 className={cn(column.numeric && 'text-right')}
               >
                 {column.id === 'channel_id' ? (
-                  <SortHeader
-                    label={column.header}
-                    sort={props.sort}
-                    onToggle={props.onToggleSort}
-                  />
+                  <KeyIdHeader label={column.header} />
                 ) : (
                   column.header
                 )}

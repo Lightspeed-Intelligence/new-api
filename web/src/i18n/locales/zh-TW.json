@@ -8037,8 +8037,6 @@
     "Backfilled_poolUsage": "補錄",
     "Partly backfilled": "含補錄",
     "Click to see the requests of this row": "點擊查看這一列的逐筆明細",
-    "{{column}}, ascending; click to sort descending": "{{column}}，升冪；點擊改為降冪",
-    "{{column}}, descending; click to sort ascending": "{{column}}，降冪；點擊改為升冪",
     "No usage for the selected time and filters": "所選時間和條件下沒有消耗",
     "Key #{{id}} subtotal": "Key #{{id}} 小計",
     "{{n}} rows": "{{n}} 列",
